@@ -1,126 +1,185 @@
-(function(){
-  var slides = Array.prototype.slice.call(document.querySelectorAll('.slide'));
-  var N = slides.length, cur = 0;
-  var prev = document.getElementById('prev'), next = document.getElementById('next');
-  var counter = document.getElementById('counter'), bar = document.getElementById('bar');
-  var baseTitle = document.title;
+/* Google Flow 提示詞九件套：翻頁、目錄、一鍵複製（無相依套件） */
+(function () {
+  'use strict';
+  var deck = document.getElementById('deck');
+  var slides = Array.prototype.slice.call(deck.querySelectorAll('.slide'));
+  var total = slides.length;
+  var cur = 0;
+  var prevBtn = document.getElementById('prev');
+  var nextBtn = document.getElementById('next');
+  var tocBtn = document.getElementById('tocbtn');
+  var pgno = document.getElementById('pgno');
+  var bar = document.getElementById('bar');
+  var toc = document.getElementById('toc');
+  var tocClose = document.getElementById('tocclose');
+  var toast = document.getElementById('toast');
+  var BASE_TITLE = 'Google Flow 提示詞九件套';
 
-  function fromHash(){
-    var n = parseInt((location.hash || '').replace('#',''), 10);
-    return (n >= 1 && n <= N) ? n - 1 : null;
+  /* ---------- 翻頁 ---------- */
+  function clampPage(n) { n = parseInt(n, 10); if (isNaN(n)) return 1; return Math.min(total, Math.max(1, n)); }
+  function pageFromHash() {
+    var m = /^#?(\d+)$/.exec(location.hash || '');
+    return m ? clampPage(m[1]) : 1;
   }
-  function show(i, updateHash){
-    i = Math.max(0, Math.min(N - 1, i));
-    slides.forEach(function(s, k){
-      var on = k === i;
-      s.classList.toggle('active', on);
-      s.setAttribute('aria-hidden', on ? 'false' : 'true');
+  function show(n, opts) {
+    n = clampPage(n);
+    cur = n - 1;
+    slides.forEach(function (s, i) { s.classList.toggle('on', i === cur); });
+    pgno.textContent = n + ' / ' + total;
+    bar.style.width = (n / total * 100) + '%';
+    prevBtn.disabled = n === 1;
+    nextBtn.disabled = n === total;
+    document.title = n + '/' + total + '｜' + slides[cur].getAttribute('data-title') + '｜' + BASE_TITLE;
+    if (!opts || !opts.keepScroll) window.scrollTo(0, 0);
+    var sel = window.getSelection && window.getSelection();
+    if (sel && sel.removeAllRanges && !(opts && opts.keepSel)) sel.removeAllRanges();
+    Array.prototype.forEach.call(toc.querySelectorAll('button[data-go]'), function (b) {
+      if (+b.getAttribute('data-go') === n) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
     });
-    cur = i;
-    slides[i].scrollTop = 0;
-    counter.textContent = (i + 1) + ' / ' + N;
-    bar.style.width = ((i + 1) / N * 100) + '%';
-    prev.disabled = i === 0;
-    next.disabled = i === N - 1;
-    document.title = (i + 1) + '. ' + (slides[i].dataset.title || '') + '｜' + baseTitle;
-    if (updateHash !== false && fromHash() !== i) {
-      history.replaceState(null, '', '#' + (i + 1));
-    }
+    preload(n + 1); preload(n - 1);
   }
-  function go(d){ show(cur + d); }
+  var preloaded = {};
+  function preload(n) {
+    if (n < 1 || n > total || preloaded[n]) return;
+    preloaded[n] = true;
+    Array.prototype.forEach.call(slides[n - 1].querySelectorAll('img'), function (im) { var p = new Image(); p.src = im.currentSrc || im.src; });
+  }
+  function go(n) {
+    n = clampPage(n);
+    if (('#' + n) !== location.hash) { location.hash = '#' + n; }
+    show(n);
+  }
+  window.addEventListener('hashchange', function () { var n = pageFromHash(); if (n - 1 !== cur) show(n); });
+  prevBtn.addEventListener('click', function () { go(cur); });
+  nextBtn.addEventListener('click', function () { go(cur + 2); });
 
-  prev.addEventListener('click', function(){ go(-1); });
-  next.addEventListener('click', function(){ go(1); });
-  window.addEventListener('hashchange', function(){ var h = fromHash(); if (h !== null && h !== cur) show(h, false); });
+  /* ---------- 選取文字時不翻頁 ---------- */
+  function selectedText() {
+    var s = window.getSelection && window.getSelection();
+    return s ? String(s).replace(/\s/g, '') : '';
+  }
+  function selectionInBlock() {
+    var s = window.getSelection && window.getSelection();
+    if (!s || !s.anchorNode) return false;
+    var n = s.anchorNode.nodeType === 1 ? s.anchorNode : s.anchorNode.parentElement;
+    return !!(n && n.closest && n.closest('.pblock'));
+  }
+  function inBlock(el) { return !!(el && el.closest && el.closest('.pblock, .toc, #controls, details.more[open] p, select, input, textarea')); }
 
-  document.addEventListener('keydown', function(e){
-    if (e.altKey || e.ctrlKey || e.metaKey) return;
-    var t = e.target && e.target.tagName;
-    if (t === 'INPUT' || t === 'TEXTAREA') return;
-    switch (e.key) {
-      case 'ArrowRight': case 'PageDown': go(1); e.preventDefault(); break;
-      case 'ArrowLeft': case 'PageUp': go(-1); e.preventDefault(); break;
-      case 'Home': show(0); e.preventDefault(); break;
-      case 'End': show(N - 1); e.preventDefault(); break;
-    }
+  document.addEventListener('keydown', function (ev) {
+    if (ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
+    if (!toc.hidden) { if (ev.key === 'Escape') { closeToc(); } return; }
+    var t = ev.target;
+    if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
+    if (selectedText() && (inBlock(t) || selectionInBlock())) return;
+    if (ev.key === 'ArrowRight') { go(cur + 2); ev.preventDefault(); }
+    else if (ev.key === 'ArrowLeft') { go(cur); ev.preventDefault(); }
+    else if (ev.key === 'Home' && !ev.target.closest('.pblock')) { go(1); }
+    else if (ev.key === 'End' && !ev.target.closest('.pblock')) { go(total); }
   });
 
-  // swipe (horizontal only; vertical scrolling inside a slide stays normal)
-  var deck = document.getElementById('deck'), sx = null, sy = 0, st = 0;
-  deck.addEventListener('touchstart', function(e){
-    if (e.touches.length !== 1) { sx = null; return; }
-    sx = e.touches[0].clientX; sy = e.touches[0].clientY; st = Date.now();
-  }, {passive:true});
-  deck.addEventListener('touchend', function(e){
-    if (sx === null) return;
-    var t = e.changedTouches[0], dx = t.clientX - sx, dy = t.clientY - sy;
-    sx = null;
-    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5 && Date.now() - st < 800) {
-      go(dx < 0 ? 1 : -1);
-    }
-  }, {passive:true});
+  /* 手機左右滑動：起點在提示詞區塊內、或放開時仍有選取文字，就不翻頁 */
+  var tx = 0, ty = 0, tt = 0, tracking = false;
+  document.addEventListener('touchstart', function (ev) {
+    tracking = false;
+    if (ev.touches.length !== 1 || !toc.hidden) return;
+    if (inBlock(ev.target)) return;
+    tx = ev.touches[0].clientX; ty = ev.touches[0].clientY; tt = Date.now(); tracking = true;
+  }, { passive: true });
+  document.addEventListener('touchend', function (ev) {
+    if (!tracking) return; tracking = false;
+    if (!toc.hidden) return;
+    if (selectedText()) return;
+    var t = ev.changedTouches[0];
+    var dx = t.clientX - tx, dy = t.clientY - ty;
+    if (Math.abs(dx) < 70 || Math.abs(dx) < Math.abs(dy) * 1.6 || Date.now() - tt > 900) return;
+    if (dx < 0) go(cur + 2); else go(cur);
+  }, { passive: true });
+  document.addEventListener('touchcancel', function () { tracking = false; }, { passive: true });
 
-  var h = fromHash();
-  show(h === null ? 0 : h);
-})();
+  /* ---------- 目錄 ---------- */
+  var lastFocus = null;
+  function openToc() { lastFocus = document.activeElement; toc.hidden = false; var c = toc.querySelector('button[aria-current]') || tocClose; c.focus(); if (c.scrollIntoView) c.scrollIntoView({ block: 'center' }); }
+  function closeToc() { toc.hidden = true; if (lastFocus && lastFocus.focus) lastFocus.focus(); }
+  tocBtn.addEventListener('click', openToc);
+  tocClose.addEventListener('click', closeToc);
+  toc.addEventListener('click', function (ev) { if (ev.target === toc) closeToc(); });
+  toc.addEventListener('click', function (ev) {
+    var b = ev.target.closest && ev.target.closest('button[data-go]');
+    if (b) { var n = +b.getAttribute('data-go'); closeToc(); go(n); }
+  });
+  toc.addEventListener('keydown', function (ev) {   // 焦點困在目錄內
+    if (ev.key !== 'Tab') return;
+    var f = toc.querySelectorAll('button'); if (!f.length) return;
+    var first = f[0], last = f[f.length - 1];
+    if (ev.shiftKey && document.activeElement === first) { last.focus(); ev.preventDefault(); }
+    else if (!ev.shiftKey && document.activeElement === last) { first.focus(); ev.preventDefault(); }
+  });
 
-  // audit mode: ?audit=1 writes JSON into #AUDIT for headless checks
-  if (/(?:^|[?&])audit=1(?:&|$)/.test(location.search)) {
-    setTimeout(function(){
-      var slide = document.querySelector('.slide.active');
-      var html = document.documentElement, issues = [];
-      if (html.scrollWidth > html.clientWidth + 1) issues.push('html-overflow-x ' + html.scrollWidth + '>' + html.clientWidth);
-      if (document.body.scrollWidth > document.body.clientWidth + 1) issues.push('body-overflow-x');
-      if (slide && slide.scrollWidth > slide.clientWidth + 1) issues.push('slide-overflow-x ' + slide.scrollWidth + '>' + slide.clientWidth);
-      var minAllowed = window.innerWidth <= 860 ? 17 : 10;
-      var small = [];
-      if (slide) {
-        slide.querySelectorAll('h1,h2,h3,h4,p,li,span,a,b,em,figcaption,div').forEach(function(el){
-          var text = (el.innerText || '').trim();
-          if (!text) return;
-          var cs = getComputedStyle(el);
-          if (cs.display === 'none' || cs.visibility === 'hidden') return;
-          var size = parseFloat(cs.fontSize);
-          if (size + 0.15 < minAllowed) {
-            small.push((el.className || el.tagName) + ' ' + size.toFixed(1) + 'px ' + text.slice(0,20).replace(/\s+/g,' '));
-          }
-        });
-      }
-      var uniq = [];
-      small.forEach(function(s){ if (uniq.indexOf(s)<0) uniq.push(s); });
-      if (uniq.length) issues.push('small-text(' + uniq.length + '): ' + uniq.slice(0,6).join(' | '));
-      var clip = 0;
-      if (slide) {
-        slide.querySelectorAll('*').forEach(function(el){
-          var r = el.getBoundingClientRect();
-          if (r.width > 1 && r.right > html.clientWidth + 3 && r.left < html.clientWidth) clip++;
-        });
-      }
-      if (clip) issues.push('elems-clip-right:' + clip);
-      var btns = Array.prototype.map.call(document.querySelectorAll('#controls button'), function(b){
-        var r=b.getBoundingClientRect();
-        return {t:b.textContent.trim(), w:Math.round(r.width), h:Math.round(r.height)};
-      });
-      var links = Array.prototype.map.call(slide?slide.querySelectorAll('a'):[], function(a){
-        var r=a.getBoundingClientRect();
-        return {t:a.textContent.trim().slice(0,24), w:Math.round(r.width), h:Math.round(r.height), href:a.getAttribute('href')};
-      });
-      var data = {
-        title: slide && slide.dataset.title,
-        scrollH: slide && slide.scrollHeight,
-        clientH: slide && slide.clientHeight,
-        needsScroll: !!(slide && slide.scrollHeight > slide.clientHeight + 8),
-        issues: issues,
-        btns: btns,
-        links: links,
-        vw: innerWidth,
-        vh: innerHeight
-      };
-      var pre = document.getElementById('AUDIT') || document.createElement('pre');
-      pre.id = 'AUDIT';
-      pre.textContent = JSON.stringify(data);
-      pre.style.cssText = 'position:fixed;left:-9999px;top:0;';
-      document.body.appendChild(pre);
-    }, 200);
+  /* ---------- 一鍵複製 ---------- */
+  var toastTimer = null;
+  function showToast(msg) {
+    toast.textContent = msg; toast.classList.add('show');
+    clearTimeout(toastTimer); toastTimer = setTimeout(function () { toast.classList.remove('show'); }, 1800);
   }
+  /* 備援：隱藏 textarea + execCommand('copy')，iOS Safari／LINE 內建瀏覽器可用 */
+  function legacyCopy(text) {
+    var ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.setAttribute('aria-hidden', 'true');
+    ta.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;padding:0;border:0;outline:0;box-shadow:none;background:transparent;opacity:0;font-size:16px;';
+    var holder = document.body;
+    holder.appendChild(ta);
+    var ok = false;
+    try {
+      var isIOS = /ipad|iphone|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+      if (isIOS) {
+        ta.contentEditable = 'true'; ta.readOnly = false;
+        var range = document.createRange(); range.selectNodeContents(ta);
+        var sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range);
+        ta.setSelectionRange(0, text.length);
+      } else { ta.focus(); ta.select(); }
+      ok = document.execCommand('copy');
+    } catch (e) { ok = false; }
+    holder.removeChild(ta);
+    var s2 = window.getSelection && window.getSelection(); if (s2 && s2.removeAllRanges) s2.removeAllRanges();
+    return ok;
+  }
+  function copyText(text) {
+    return new Promise(function (resolve) {
+      function fallback() { resolve(legacyCopy(text)); }
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function' && window.isSecureContext !== false) {
+        try { navigator.clipboard.writeText(text).then(function () { resolve(true); }, fallback); }
+        catch (e) { fallback(); }
+      } else { fallback(); }
+    });
+  }
+  function selectNode(el) {
+    try { var r = document.createRange(); r.selectNodeContents(el); var s = window.getSelection(); s.removeAllRanges(); s.addRange(r); } catch (e) {}
+  }
+  deck.addEventListener('click', function (ev) {
+    var btn = ev.target.closest && ev.target.closest('.copy-btn');
+    if (!btn) return;
+    var block = btn.closest('.pblock');
+    var pre = block.querySelector('.ptext');
+    var text = pre.textContent;   // 只取提示詞本文，不含標籤與按鈕
+    var label = btn.querySelector('.copy-txt');
+    var orig = btn.getAttribute('data-label') || '一鍵複製';
+    copyText(text).then(function (ok) {
+      clearTimeout(btn._t);
+      if (ok) {
+        label.textContent = '已複製 ✓'; btn.classList.add('done'); btn.classList.remove('fail');
+        showToast('已複製 ✓');
+      } else {
+        selectNode(pre);   // 讓使用者可長按手動複製
+        label.textContent = '請長按複製'; btn.classList.add('fail'); btn.classList.remove('done');
+        showToast('自動複製失敗，已選取文字，請長按後選「拷貝」');
+      }
+      btn._t = setTimeout(function () { label.textContent = orig; btn.classList.remove('done', 'fail'); }, 2200);
+    });
+  });
 
+  show(pageFromHash(), { keepScroll: true });
+  if (!/^#\d+$/.test(location.hash)) { try { history.replaceState(null, '', '#1'); } catch (e) {} }
+})();
